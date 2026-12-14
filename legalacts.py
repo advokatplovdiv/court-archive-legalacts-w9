@@ -1,0 +1,620 @@
+"""
+Сваляне на стари съдебни актове (преди 2021 г.) от legalacts.justice.bg (ЦУБИПСА на ВСС).
+
+Търсачката на сайта иска CAPTCHA, но всеки акт се отваря директно по ECLI:
+  /<ECLI>                 - страница с данните (дело, вид и дата на акта, съдия)
+  /GetActContent/<ECLI>   - текстът на акта
+  /GetMotiveContent/<ECLI> - мотивите (ако има)
+ECLI = ECLI:BG:<код на съда>:<година на акта>:<година на делото><вид 2 цифри><номер 5 цифри>.<поредност>
+(github.com/governmentbg/vss-cubipsa, Legalacts.Model/Utils/EcliMetadata.cs). Несъществуващ ECLI -> пренасочване.
+
+Списък на делата няма (ЕПЕП за 2015-2018 е непълен), затова номерата се минават подред:
+за всяка задача в plan.json, година на делото и вид - номер 1, 2, 3...; всеки номер с година на акта
+= годината на делото и следващата (и по-следващата, ако в следващата има акт); поредност .001, .002...
+докато няма. Спира вида, след като MISS_LIMIT поредни номера не дадат нищо. Само актове преди 2021 г.
+(по-новите са от ЕПЕП). Една заявка на PAUSE секунди. Данни: data/<съд>/<година на акта>/, ключ = ECLI.
+
+Ограничение (Колио 13.12.2026): след CYCLE_LIMIT заявки (1400) - запис и пауза CYCLE_PAUSE (30 мин), после пак.
+Всеки цикъл е отделно пускане: след 1400 заявки скриптът записва и спира, а следващото пускане (нова машина,
+обикновено друго IP) се пуска веднага от скрипта, изчаква паузата без заявки и продължава. Разписанието е резерва. Броячът и краят на паузата се пазят в state.
+plan.json "only_case_kinds": {"02": ["АНД", "ЧАНД"]} - за този вид сваля само тези дела (по "Вид на делото"),
+другите (НОХД, ЧНД...) се пропускат след първата заявка. "start": {"година": {"вид": номер}} - откъде да почне.
+"""
+import datetime as dt
+import gzip
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+import requests
+from bs4 import BeautifulSoup
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data"
+STATE = ROOT / "state"
+PLAN = json.loads((ROOT / "plan.json").read_text(encoding="utf-8"))
+COURT = os.environ.get("COURT", "")      # успоредно: всеки съд в отделна задача със свой state
+if COURT:
+    PLAN = [t for t in PLAN if t["court"] == COURT]
+STATE_NAME = f"legalacts_{COURT}.json" if COURT else "legalacts.json"
+BASE = "https://legalacts.justice.bg"
+PAUSE = float(os.environ.get("PAUSE", "1.0"))
+MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "320"))
+MISS_LIMIT = int(os.environ.get("MISS_LIMIT", "150"))   # по подразбиране; plan.json "miss": {вид: брой} за отделни видове
+LAST_ACT_YEAR = 2020                     # от 2021 г. насам - ЕПЕП
+COMMIT_EVERY = 30 * 60
+FAIL_LIMIT = 10
+RETRY_FIRST = 2 * 60
+RETRY_NEXT = 10 * 60
+CYCLE_LIMIT = int(os.environ.get("CYCLE_LIMIT", "1400"))   # заявки в един цикъл
+CYCLE_PAUSE = int(os.environ.get("CYCLE_PAUSE_MIN", "30")) * 60
+CYCLE = 0           # заявки в текущия цикъл
+END = False         # краят на времето за това пускане (не е грешка)
+RUN_ID = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+T0 = time.time()
+LAST_COMMIT = time.time()
+FAILS = 0
+STOP = False
+PAUSED_MIN = 0
+REQS = 0
+S = requests.Session()
+S.headers["User-Agent"] = "court-archive (github.com/advokatplovdiv)"
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def time_left():
+    return MAX_MINUTES * 60 - (time.time() - T0)
+
+
+# ---------- имейл при пауза ----------
+LAST_MAIL = 0.0
+
+
+def send_alert(subject, body, force=False):
+    global LAST_MAIL
+    sender = os.environ.get("MAIL_FROM", "")
+    to = os.environ.get("MAIL_TO", "")
+    pw = os.environ.get("GMAIL_APP_PASSWORD", "")
+    if not (sender and to and pw):
+        log("  (няма данни за имейл - не пращам)")
+        return
+    if not force and time.time() - LAST_MAIL < 3600:
+        return
+    try:
+        import smtplib
+        from email.mime.text import MIMEText
+        repo = os.environ.get("GITHUB_REPOSITORY", "архив")
+        run = os.environ.get("GITHUB_RUN_ID", "")
+        link = f"https://github.com/{repo}/actions/runs/{run}" if run else ""
+        msg = MIMEText(f"{body}\n\nХранилище: {repo}\n{link}\n", "plain", "utf-8")
+        msg["Subject"] = subject
+        msg["From"] = sender
+        msg["To"] = to
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as smtp:
+            smtp.login(sender, pw)
+            smtp.send_message(msg)
+        LAST_MAIL = time.time()
+        log("  изпратен имейл:", subject)
+    except Exception as e:  # noqa
+        log("  имейлът не тръгна:", e)
+
+
+# ---------- заявки ----------
+
+def get(url):
+    """(статус, отговор): 'ok' - има; 'none' - няма такъв акт (пренасочване/404); 'fail' - отказ."""
+    global FAILS, REQS
+    global CYCLE
+    for attempt in range(3):
+        if CYCLE >= CYCLE_LIMIT:
+            cycle_pause()
+        if STOP or END:
+            return "fail", None
+        try:
+            r = S.get(url, timeout=120, allow_redirects=False)
+            REQS += 1
+            CYCLE += 1
+            time.sleep(PAUSE)
+            if r.status_code == 200:
+                FAILS = 0
+                ST["blocked_runs"] = 0
+                return "ok", r
+            if r.status_code in (301, 302, 303, 404):
+                FAILS = 0
+                return "none", None
+            log(f"  {r.status_code} {url}")
+            break
+        except requests.RequestException as e:
+            log("  мрежова грешка:", e)
+            time.sleep(10 * (attempt + 1))
+    FAILS += 1
+    if FAILS >= FAIL_LIMIT:
+        wait_server(url)
+    return "fail", None
+
+
+def cycle_pause():
+    """1400 заявки -> запис и 30 мин пауза. Ако времето на пускането не стига - край, следващото пускане чака остатъка."""
+    global CYCLE, END
+    ST["pause_until"] = time.time() + CYCLE_PAUSE
+    log(f"ЦИКЪЛ: {CYCLE} заявки - пауза {CYCLE_PAUSE // 60} мин")
+    commit(f"legalacts: {CYCLE} заявки - пауза {CYCLE_PAUSE // 60} мин {RUN_ID}")
+    log("  край на пускането - следващото тръгва веднага на нова машина и там изчаква паузата")
+    END = True                            # паузата не се чака тук: всеки цикъл е отделно пускане (Колио 13.12)
+
+
+def wait_pause():
+    global CYCLE
+    left = ST.get("pause_until", 0) - time.time()
+    if left > 0:
+        log(f"  пауза още {left / 60:.0f} мин")
+        time.sleep(left)
+    ST["pause_until"] = 0
+    CYCLE = 0
+    save_state()
+
+
+def dispatch_next():
+    """Пуска веднага следващото пускане (нова машина). То изчаква паузата и продължава. Разписанието е само резерва."""
+    repo, tok = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
+    if not (repo and tok):
+        return
+    for i in range(3):
+        try:
+            r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/legalacts.yml/dispatches",
+                              json={"ref": "main"}, timeout=30,
+                              headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"})
+            if r.status_code == 204:
+                log("Пуснато е следващото пускане (нова машина)")
+                return
+            log(f"  следващото пускане не тръгна: {r.status_code} {r.text[:200]}")
+        except requests.RequestException as e:
+            log("  следващото пускане не тръгна:", e)
+        time.sleep(20)
+
+
+def wait_server(url):
+    global FAILS, PAUSED_MIN, STOP, END, CYCLE
+    if os.environ.get("GITHUB_ACTIONS"):
+        CYCLE = 0                          # новата машина е с нов IP - цикълът почва отначало
+        # отказ = този IP е блокиран (~1400 заявки на IP). Не чакаме тук: записваме и пускаме нова машина.
+        # Ако и предишните 2 машини са били блокирани - новата първо чака 30 мин.
+        ST["blocked_runs"] = ST.get("blocked_runs", 0) + 1
+        if ST["blocked_runs"] >= 3:
+            ST["pause_until"] = time.time() + CYCLE_PAUSE
+            ST["blocked_runs"] = 0
+        log(f"ОТКАЗ: {FAILS} поредни отказа - нова машина" + (" след 30 мин" if ST.get("pause_until") else ""))
+        commit(f"ОТКАЗ - нова машина {RUN_ID}")
+        FAILS = 0
+        END = True
+        return
+    log(f"ПАУЗА: {FAILS} поредни отказа на legalacts")
+    send_alert("Архив legalacts: ПАУЗА - сайтът отказва",
+               f"{FAILS} поредни отказа от legalacts.justice.bg.\nСкриптът чака 2 минути, после пробва на всеки 10 минути.")
+    commit(f"ПАУЗА - legalacts отказва {RUN_ID}")
+    wait = RETRY_FIRST
+    while time_left() > wait + 300:
+        log(f"  пауза {wait // 60} минути и проба")
+        time.sleep(wait)
+        PAUSED_MIN += wait // 60
+        try:
+            r = S.get(url, timeout=120, allow_redirects=False)   # същата заявка, която е отказана
+            if r.status_code in (200, 301, 302, 303, 404):
+                log(f"  legalacts пак отговаря (пауза общо {PAUSED_MIN} мин)")
+                FAILS = 0
+                return
+        except requests.RequestException:
+            pass
+        wait = RETRY_NEXT
+    log("  legalacts още отказва, а времето свършва - спирам")
+    STOP = True
+
+
+# ---------- текст ----------
+
+def decode_bytes(data):
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", errors="replace")
+    if data[:3] == b"\xef\xbb\xbf":
+        return data[3:].decode("utf-8", errors="replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("cp1251", errors="replace")
+
+
+def html_text(txt):
+    soup = BeautifulSoup(txt, "html.parser")
+    for t in soup(["style", "script", "head"]):
+        t.decompose()
+    out = soup.get_text("\n")
+    out = re.sub(r"[ \t\xa0]+", " ", out)
+    return re.sub(r"\n\s*\n+", "\n\n", out).strip()
+
+
+def run_tool(cmd, data, suffix):
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as t:
+        t.write(data)
+        path = t.name
+    try:
+        p = subprocess.run([c.replace("{f}", path) for c in cmd], capture_output=True, timeout=120)
+        return p.stdout.decode("utf-8", errors="ignore")
+    finally:
+        os.unlink(path)
+
+
+def to_text(data):
+    head = data[:8]
+    try:
+        if head.startswith(b"%PDF"):
+            return "pdf", run_tool(["pdftotext", "-enc", "UTF-8", "{f}", "-"], data, ".pdf")
+        if head.startswith(b"PK"):
+            z = zipfile.ZipFile(io.BytesIO(data))
+            xml = z.read("word/document.xml").decode("utf-8", errors="ignore")
+            xml = re.sub(r"</w:p>", "\n", xml)
+            return "docx", BeautifulSoup(re.sub(r"<[^>]+>", "", xml), "html.parser").get_text()
+        if head.startswith(b"\xd0\xcf\x11\xe0"):
+            return "doc", run_tool(["antiword", "-m", "UTF-8.txt", "{f}"], data, ".doc")
+        if head.lstrip().startswith(b"{\\rtf"):
+            from striprtf.striprtf import rtf_to_text
+            return "rtf", rtf_to_text(data.decode("cp1251", errors="ignore"))
+        txt = decode_bytes(data)
+        if "<html" in txt[:3000].lower() or "<body" in txt[:5000].lower() or "<p" in txt[:5000].lower():
+            return "html", html_text(txt)
+        return "txt", txt
+    except Exception as e:  # noqa
+        return "error", f"[грешка при извличане: {e}]"
+
+
+def clean(t):
+    t = t.replace("\r", "")
+    t = re.sub(r"[ \t]+\n", "\n", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+def parse_details(html):
+    soup = BeautifulSoup(html, "html.parser")
+    t = re.sub(r"\s+", " ", soup.get_text(" "))
+    meta = {}
+    for key, pat in (("case_kind", r"Вид на делото:\s*(.+?)\s+Номер на делото:"),
+                     ("case_no", r"Номер на делото:\s*(\d+)"),
+                     ("case_year", r"Номер на делото:\s*\d+\s+Година:\s*(\d{4})"),
+                     ("judge", r"Съдебен състав / Съдия:\s*(.+?)\s+Данни за акта"),
+                     ("act_kind", r"Вид на акта:\s*(.+?)\s+Номер на акта:"),
+                     ("act_no", r"Номер на акта:\s*(\S+)"),
+                     ("act_date", r"Дата на постановяване:\s*(\d{2}\.\d{2}\.\d{4})"),
+                     ("motive_date", r"Дата на постановяване на мотива:\s*(\d{2}\.\d{2}\.\d{4})")):
+        m = re.search(pat, t)
+        if m:
+            meta[key] = m.group(1).strip()
+    meta["has_motive"] = bool(re.search(r"Съдържание на мотива:\s*Изтегли", t))
+    return meta
+
+
+# ---------- съхранение ----------
+
+class Store:
+    def __init__(self, court):
+        self.court = court
+        self.dir = DATA / court
+        self.done = set()
+        for ids in self.dir.glob("*/*.ids"):
+            self.done.update(ids.read_text().split())
+        self.files = {}
+        if court not in COUNTS:                # брой по вид акт - за таблицата
+            c = {}
+            for gz in self.dir.glob("*/*.jsonl.gz"):
+                with gzip.open(gz, "rt", encoding="utf-8") as f:
+                    for line in f:
+                        k = json.loads(line).get("act_kind") or "?"
+                        c[k] = c.get(k, 0) + 1
+            COUNTS[court] = c
+        log(f"{court}: вече свалени {len(self.done)} акта")
+
+    def add(self, rec):
+        year = rec["act_date"][-4:] if re.search(r"\d{4}$", rec.get("act_date", "")) else "unknown"
+        if year not in self.files:
+            d = self.dir / year
+            d.mkdir(parents=True, exist_ok=True)
+            base = d / RUN_ID
+            self.files[year] = (gzip.open(f"{base}.jsonl.gz", "at", encoding="utf-8"), open(f"{base}.ids", "a"))
+        gz, ids = self.files[year]
+        gz.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        ids.write(rec["guid"] + "\n")
+        self.done.add(rec["guid"])
+        k = rec.get("act_kind") or "?"
+        COUNTS[self.court][k] = COUNTS[self.court].get(k, 0) + 1
+
+    def flush(self):
+        for gz, ids in self.files.values():
+            gz.close()
+            ids.close()
+        self.files = {}
+
+
+STORES = {}
+COUNTS = json.loads((STATE / "counts.json").read_text(encoding="utf-8")) if (STATE / "counts.json").exists() else {}
+ST = {}
+COUNT = {"found": 0, "numbers": 0, "skipped": 0}
+
+
+def load_state():
+    p = STATE / STATE_NAME
+    if p.exists():
+        return json.loads(p.read_text())
+    return {"task": 0, "year_i": 0, "kind_i": 0, "n": 1, "misses": 0, "done_tasks": []}
+
+
+def write_status():
+    """status.json за общата таблица: съд, период, докъде е стигнал, брой решения и други актове."""
+    out = []
+    for i, t in enumerate(PLAN):
+        c = COUNTS.get(t["court"], {})
+        st = "готово" if i < ST["task"] else ("чака" if i > ST["task"] else "върви")
+        at = ""
+        if i == ST["task"] and ST["year_i"] < len(t["case_years"]):
+            at = f'{t["case_years"][ST["year_i"]]} вид {t["kinds"][min(ST["kind_i"], len(t["kinds"]) - 1)]} № {ST["n"]}'
+        out.append({"court": t["court"], "label": t.get("label", t["court"]), "phase": t.get("phase", 1),
+                    "years": f'{t["case_years"][0]}-{t["case_years"][-1]}', "state": st, "at": at,
+                    "decisions": c.get("Решение", 0) + c.get("Присъда", 0),
+                    "other": sum(v for k, v in c.items() if k not in ("Решение", "Присъда"))})
+    (ROOT / "status.json").write_text(json.dumps({"repo": os.environ.get("GITHUB_REPOSITORY", ""),
+        "updated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "tasks": out},
+        ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def save_state():
+    ST["cycle_reqs"] = CYCLE
+    STATE.mkdir(exist_ok=True)
+    (STATE / "counts.json").write_text(json.dumps(COUNTS, ensure_ascii=False, indent=1), encoding="utf-8")
+    (STATE / STATE_NAME).write_text(json.dumps(ST, ensure_ascii=False, indent=1))
+
+
+def push_safe(paths, msg):
+    subprocess.run(["git", "add", "-A", *paths], cwd=ROOT)
+    if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=ROOT).returncode == 0:
+        return
+    subprocess.run(["git", "commit", "-q", "-m", msg], cwd=ROOT)
+    for i in range(6):
+        subprocess.run(["git", "pull", "-q", "--rebase", "-X", "theirs"], cwd=ROOT)
+        if subprocess.run(["git", "push", "-q"], cwd=ROOT).returncode == 0:
+            return
+        time.sleep(10 * (i + 1))
+    log("ВНИМАНИЕ: не успях да запиша в GitHub")
+
+
+def commit(msg):
+    global LAST_COMMIT
+    for s in STORES.values():
+        s.flush()
+    save_state()
+    write_status()
+    if os.environ.get("GITHUB_ACTIONS"):
+        push_safe(["data", "state", "status.json"], msg)
+    LAST_COMMIT = time.time()
+
+
+# ---------- основен цикъл ----------
+
+def ecli(code, act_year, case_year, kind, n, order):
+    return f"ECLI:BG:{code}:{act_year}:{case_year}{kind}{n:05d}.{order:03d}"
+
+
+FINAL_KINDS = ("Решение", "Присъда")    # след такъв акт делото е приключило - не пробваме следващи години
+LAST_FINAL = False
+
+
+def fetch_one(task, store, e):
+    """'ok' - свален/вече имаме, 'none' - няма такъв, 'fail' - отказ."""
+    global LAST_FINAL
+    LAST_FINAL = False
+    if e in store.done:
+        return "ok"
+    st, r = get(f"{BASE}/{e}")
+    if st != "ok":
+        return st
+    meta = parse_details(r.text)
+    LAST_FINAL = meta.get("act_kind", "") in FINAL_KINDS
+    ck = meta.get("case_kind", "")
+    if (re.search("частно", ck, re.I) or re.match("[ВК]?Ч", ck)) and meta.get("act_kind") in ("Определение", "Заповед"):
+        LAST_FINAL = True                 # по частно дело определението е крайният акт - не търсим .002 и следващи години (Колио 13.12)
+    only = task.get("only_case_kinds", {}).get(e.split(":")[4][4:6])
+    if only and meta.get("case_kind") not in only:
+        LAST_FINAL = True                 # друг вид дело (напр. НОХД) - не сваляме и не търсим следващи актове
+        COUNT["skipped"] += 1
+        return "ok"
+    d = meta.get("act_date", "")
+    if d[-4:].isdigit() and int(d[-4:]) > LAST_ACT_YEAR:
+        return "ok"                       # от 2021 г. насам - има го в ЕПЕП
+    st, c = get(f"{BASE}/GetActContent/{e}")
+    if st == "fail":
+        return "fail"
+    fmt, text = ("none", "") if st != "ok" else to_text(c.content)
+    rec = dict(meta, guid=e, ecli=e, court=task["court"], source="legalacts", fmt=fmt,
+               text=clean(text), fetched=dt.date.today().isoformat())
+    if meta.get("has_motive"):
+        st, m = get(f"{BASE}/GetMotiveContent/{e}")
+        if st == "ok":
+            mf, mt = to_text(m.content)
+            rec["motive_fmt"], rec["motive_text"] = mf, clean(mt)
+    store.add(rec)
+    COUNT["found"] += 1
+    if time.time() - LAST_COMMIT > COMMIT_EVERY:
+        commit(f"legalacts: междинно записване {RUN_ID}")
+    return "ok"
+
+
+def probe_year(task, store, ay, cy, kind, n):
+    """Всички поредности за една година на акта. Връща (брой намерени, имаше ли отказ, има ли решение/присъда)."""
+    found = 0
+    final = False
+    for order in range(1, 30):              # .002, .003... само докато няма решение/присъда (Колио 12.12)
+        st = fetch_one(task, store, ecli(task["code"], ay, cy, kind, n, order))
+        if st == "fail":
+            return found, True, final
+        if st == "none":
+            break
+        found += 1
+        if LAST_FINAL:
+            final = True
+            break
+    return found, False, final
+
+
+def probe_number(task, store, cy, kind, n, late=True):
+    """Връща броя намерени актове за делото или None при отказ.
+    Решение/присъда -> край. Само определения -> следващите години до LAST_ACT_YEAR (и през празни).
+    Нищо в годината на делото и в следващата -> край."""
+    total = 0
+    ay = cy
+    while ay <= LAST_ACT_YEAR:
+        f, failed, final = probe_year(task, store, ay, cy, kind, n)
+        if failed:
+            return None
+        total += f
+        if final:
+            break
+        if total == 0 and (ay > cy or not late):
+            break                         # late=False: празен номер в първите 75% от годината - без следващата година
+        ay += 1
+    return total
+
+
+DISC_POINTS = list(range(1, 51, 2)) + list(range(51, 3001, 50)) + list(range(3251, 10002, 250))
+
+
+def discover(task, store, cy, kind):
+    """Откъде започват номерата (напр. ОС Ст. Загора: въззивните са от 1001). Проба само в годината на делото.
+    Връща номер, от който да почне последователното сваляне; 0 = няма дела от този вид; None = прекъснато."""
+    prev = 0
+    for n in DISC_POINTS:
+        while True:
+            f, failed, _ = probe_year(task, store, cy, cy, kind, n)
+            if not failed:
+                break
+            if STOP or END:
+                return None               # отказ/край - началото се търси пак в следващото пускане
+        if f:
+            log(f"  {task['court']} {cy} вид {kind}: първи намерен № {n}")
+            return 1 if n <= 201 else prev + 1    # близо до началото - от № 1, иначе от последната празна проба
+        prev = n
+    log(f"  {task['court']} {cy} вид {kind}: няма дела до № 10000")
+    return 0
+
+
+def scan(task, store, cy, kind, allow_skip=True):
+    """Последователно сваляне на един вид дела за една година. True = готово, False = прекъснато."""
+    court = task["court"]
+    limit = task.get("miss", {}).get(kind, MISS_LIMIT)
+    mx = task.get("max", {}).get(str(cy), {}).get(kind)   # последен номер за годината (от ЕПЕП) - вместо MISS_LIMIT
+    start = task.get("start", {}).get(str(cy), {}).get(kind, 1)
+    if ST["n"] < start:
+        ST["n"] = start
+    if not mx and ST["n"] == start and ST["misses"] == 0 and not ST.get("disc"):
+        d = discover(task, store, cy, kind)
+        if d is None:
+            return False
+        if d == 0:
+            return True
+        ST["n"], ST["disc"] = max(start, d), 1
+        save_state()
+    while (ST["n"] <= mx) if mx else (ST["misses"] < limit):
+        if time_left() < 300 or STOP or END:
+            return False
+        n = ST["n"]
+        f = probe_number(task, store, cy, kind, n, late=(not mx or n > 0.75 * mx))
+        if f is None:
+            if STOP or END:
+                return False
+            continue
+        COUNT["numbers"] += 1
+        ST["misses"] = 0 if f else ST["misses"] + 1
+        ST["n"] = n + 1
+        if n % 100 == 0:
+            log(f"{court} {cy} вид {kind}: дело {n}, намерени досега {COUNT['found']}, заявки {REQS}")
+            save_state()
+    log(f"{court} {cy} вид {kind}: готово до дело {ST['n'] - 1 if mx else ST['n'] - 1 - limit}")
+    return True
+
+
+def zero_kind_years(task, store):
+    """Видове/години без нито един свален акт - за повторна проверка с търсене на началото на номерата."""
+    have = {(e.split(":")[4][:4], e.split(":")[4][4:6]) for e in store.done}
+    return [[y, k] for y in task["case_years"] for k in task["kinds"] if (str(y), k) not in have]
+
+
+def run_task(task):
+    court = task["court"]
+    store = STORES.setdefault(court, Store(court))
+    years, kinds = task["case_years"], task["kinds"]
+    while ST["year_i"] < len(years):
+        cy = years[ST["year_i"]]
+        while ST["kind_i"] < len(kinds):
+            kind = kinds[ST["kind_i"]]
+            if not scan(task, store, cy, kind):
+                return False
+            ST.update(kind_i=ST["kind_i"] + 1, n=1, misses=0, disc=0)
+            save_state()
+        ST.update(year_i=ST["year_i"] + 1, kind_i=0, n=1, misses=0, disc=0)
+        commit(f"legalacts: {court} дела от {cy} г. - готово {RUN_ID}")
+    # проверка накрая: видове/години без актове - още веднъж с търсене откъде започват номерата
+    if "vlist" not in ST:
+        ST.update(vlist=zero_kind_years(task, store), vi=0, n=1, misses=0, disc=0)
+        if ST["vlist"]:
+            log(f"{court}: повторна проверка на {ST['vlist']}")
+        save_state()
+    while ST["vi"] < len(ST["vlist"]):
+        y, k = ST["vlist"][ST["vi"]]
+        if not scan(task, store, y, k):
+            return False
+        ST.update(vi=ST["vi"] + 1, n=1, misses=0, disc=0)
+        save_state()
+    ST.pop("vlist", None); ST.pop("vi", None)
+    return True
+
+
+def main():
+    global ST
+    global CYCLE
+    ST = load_state()
+    CYCLE = ST.get("cycle_reqs", 0)
+    if ST.get("pause_until", 0):
+        wait_pause()                      # новата машина изчаква остатъка от паузата без заявки, после нулира брояча
+    elif CYCLE >= CYCLE_LIMIT:
+        cycle_pause()
+    log(f"legalacts {COURT or 'всички'}, пускане {RUN_ID}, пауза {PAUSE} сек, време {MAX_MINUTES} мин, MISS_LIMIT {MISS_LIMIT}, "
+        f"цикъл {CYCLE_LIMIT} заявки / {CYCLE_PAUSE // 60} мин, в цикъла вече {CYCLE}")
+    while ST["task"] < len(PLAN) and time_left() > 300 and not STOP:
+        task = PLAN[ST["task"]]
+        log(f"Задача {ST['task'] + 1}/{len(PLAN)}: {task['court']}")
+        if run_task(task):
+            ST["done_tasks"].append(task["court"])
+            ST.update(task=ST["task"] + 1, year_i=0, kind_i=0, n=1, misses=0, disc=0)
+            save_state()
+        else:
+            break
+    mins = (time.time() - T0) / 60
+    log(f"Край: {COUNT['found']} акта, {COUNT['numbers']} номера, пропуснати (друг вид дело) {COUNT['skipped']}, "
+        f"{REQS} заявки за {mins:.0f} мин, в текущия цикъл {CYCLE}")
+    commit(f"legalacts: {RUN_ID}" + (f" (паузи {PAUSED_MIN} мин)" if PAUSED_MIN else ""))
+    if ST["task"] < len(PLAN) and not STOP:   # при отказ от сайта - не; резервата на час пробва пак
+        dispatch_next()                   # верига: всяко пускане пуска следващото
+    if PAUSED_MIN or STOP:
+        send_alert("Архив legalacts: пускането приключи с пауза",
+                   f"Паузи общо {PAUSED_MIN} мин." + (" Сайтът отказваше до края." if STOP else ""), force=True)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
