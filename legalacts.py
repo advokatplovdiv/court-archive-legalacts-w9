@@ -55,6 +55,7 @@ RETRY_FIRST = 2 * 60
 RETRY_NEXT = 10 * 60
 CYCLE_LIMIT = int(os.environ.get("CYCLE_LIMIT", "1400"))   # заявки в един цикъл
 CYCLE_PAUSE = int(os.environ.get("CYCLE_PAUSE_MIN", "30")) * 60
+BLOCK_PAUSE = int(os.environ.get("BLOCK_PAUSE_MIN", "30")) * 60   # след 3 поредни блокирани машини (отделно от цикъла; 15.12)
 CYCLE = 0           # заявки в текущия цикъл
 END = False         # краят на времето за това пускане (не е грешка)
 RUN_ID = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -191,7 +192,7 @@ def wait_server(url):
         # Ако и предишните 2 машини са били блокирани - новата първо чака 30 мин.
         ST["blocked_runs"] = ST.get("blocked_runs", 0) + 1
         if ST["blocked_runs"] >= 3:
-            ST["pause_until"] = time.time() + CYCLE_PAUSE
+            ST["pause_until"] = time.time() + BLOCK_PAUSE
             ST["blocked_runs"] = 0
         log(f"ОТКАЗ: {FAILS} поредни отказа - нова машина" + (" след 30 мин" if ST.get("pause_until") else ""))
         commit(f"ОТКАЗ - нова машина {RUN_ID}")
