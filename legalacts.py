@@ -237,9 +237,20 @@ def html_text(txt):
     soup = BeautifulSoup(txt, "html.parser")
     for t in soup(["style", "script", "head"]):
         t.decompose()
-    out = soup.get_text("\n")
+    # Word-HTML: думите и числата са нарязани на <span>-ове и пренесени редове в кода ("КАНД № 16<span>87</span>").
+    # Затова: новите редове в кода = интервал; нов ред само при блоков елемент (p, div, br, ред на таблица...).
+    for node in soup.find_all(string=True):
+        node.replace_with(re.sub(r"\s+", " ", str(node)))
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
+    for blk in soup.find_all(["p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote"]):
+        blk.insert_after("\n")
+    for cell in soup.find_all(["td", "th"]):
+        cell.insert_after(" ")
+    out = soup.get_text("")
     out = re.sub(r"[ \t\xa0]+", " ", out)
-    return re.sub(r"\n\s*\n+", "\n\n", out).strip()
+    out = re.sub(r" *\n *", "\n", out)
+    return re.sub(r"\n{3,}", "\n\n", out).strip()
 
 
 def run_tool(cmd, data, suffix):
