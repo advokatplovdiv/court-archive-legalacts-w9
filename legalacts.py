@@ -48,7 +48,8 @@ BASE = "https://legalacts.justice.bg"
 PAUSE = float(os.environ.get("PAUSE", "1.0"))
 MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "320"))
 MISS_LIMIT = int(os.environ.get("MISS_LIMIT", "150"))   # по подразбиране; plan.json "miss": {вид: брой} за отделни видове
-LAST_ACT_YEAR = 2020                     # от 2021 г. насам - ЕПЕП
+DEFAULT_LAST_ACT_YEAR = 2020             # от 2021 г. насам - ЕПЕП
+LAST_ACT_YEAR = DEFAULT_LAST_ACT_YEAR     # задача може да го смени с "last_act_year" в plan.json (съдилища без ЕПЕП; 15.12)
 COMMIT_EVERY = 30 * 60
 FAIL_LIMIT = 10
 RETRY_FIRST = 2 * 60
@@ -567,6 +568,8 @@ def zero_kind_years(task, store):
 
 
 def run_task(task):
+    global LAST_ACT_YEAR
+    LAST_ACT_YEAR = int(task.get("last_act_year", DEFAULT_LAST_ACT_YEAR))
     court = task["court"]
     store = STORES.setdefault(court, Store(court))
     years, kinds = task["case_years"], task["kinds"]
