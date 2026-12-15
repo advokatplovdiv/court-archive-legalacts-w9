@@ -38,7 +38,7 @@ jobs:
         env:
           PAUSE: "1.0"             # 1 заявка в секунда
           CYCLE_LIMIT: "1400"      # след 1400 заявки
-          CYCLE_PAUSE_MIN: "30"    # пауза 30 минути
+          CYCLE_PAUSE_MIN: "15"    # пауза 15 минути (от 15.12; при блокиране - обратно 30)
           MISS_LIMIT: "150"
           MAX_MINUTES: ${{ github.event.inputs.minutes || '320' }}
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
