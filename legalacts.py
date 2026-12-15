@@ -17,6 +17,9 @@ ECLI = ECLI:BG:<код на съда>:<година на акта>:<година
 Ограничение (Колио 13.12.2026): след CYCLE_LIMIT заявки (1400) - запис и пауза CYCLE_PAUSE (30 мин), после пак.
 Всеки цикъл е отделно пускане: след 1400 заявки скриптът записва и спира, а следващото пускане (нова машина,
 обикновено друго IP) се пуска веднага от скрипта, изчаква паузата без заявки и продължава. Разписанието е резерва. Броячът и краят на паузата се пазят в state.
+Обща номерация (15.12): при окръжните (DC) видове 01 и 05, при административните (AD) 06 и 07 са една поредица
+номера - номер, свален като единия вид, не се пита като другия (без заявка; спирането не се променя). Вж. SHARED.
+plan.json "last_act_year": задача може да сваля актове и след 2020 г. (съдилища без ЕПЕП и dela.bg; по подразбиране 2020).
 plan.json "only_case_kinds": {"02": ["АНД", "ЧАНД"]} - за този вид сваля само тези дела (по "Вид на делото"),
 другите (НОХД, ЧНД...) се пропускат след първата заявка. "start": {"година": {"вид": номер}} - откъде да почне.
 """
@@ -526,9 +529,31 @@ def discover(task, store, cy, kind):
     return 0
 
 
+# Обща номерация (15.12, проверено по свалените данни - 0 общи номера, еднакъв диапазон):
+# окръжни (DC): вид 01 и вид 05; административни (AD): вид 06 и вид 07. Номер, намерен като единия вид,
+# не може да е от другия -> пропуска се без заявка (брои се като празен, както преди - спирането не се променя).
+SHARED = {("DC", "01"): ("05",), ("DC", "05"): ("01",), ("AD", "06"): ("07",), ("AD", "07"): ("06",)}
+
+
+def taken_numbers(task, store, cy, kind):
+    sib = SHARED.get((task["code"][:2], kind), ())
+    out = set()
+    for e in store.done:
+        p = e.split(":")[4]                       # 20190500003.001
+        if p[:4] == str(cy) and p[4:6] in sib:
+            try:
+                out.add(int(p[6:].split(".")[0]))
+            except ValueError:
+                pass
+    return out
+
+
 def scan(task, store, cy, kind, allow_skip=True):
     """Последователно сваляне на един вид дела за една година. True = готово, False = прекъснато."""
     court = task["court"]
+    taken = taken_numbers(task, store, cy, kind)
+    if taken:
+        log(f"  {court} {cy} вид {kind}: {len(taken)} номера са на {'/'.join(SHARED[(task['code'][:2], kind)])} - без заявки")
     limit = task.get("miss", {}).get(kind, MISS_LIMIT)
     mx = task.get("max", {}).get(str(cy), {}).get(kind)   # последен номер за годината (от ЕПЕП) - вместо MISS_LIMIT
     start = task.get("start", {}).get(str(cy), {}).get(kind, 1)
@@ -546,6 +571,11 @@ def scan(task, store, cy, kind, allow_skip=True):
         if time_left() < 300 or STOP or END:
             return False
         n = ST["n"]
+        if n in taken:                           # номерът е от другия вид с обща номерация
+            ST["misses"] += 1
+            ST["n"] = n + 1
+            COUNT["shared_skip"] = COUNT.get("shared_skip", 0) + 1
+            continue
         f = probe_number(task, store, cy, kind, n, late=(not mx or n > 0.75 * mx))
         if f is None:
             if STOP or END:
@@ -620,7 +650,8 @@ def main():
         else:
             break
     mins = (time.time() - T0) / 60
-    log(f"Край: {COUNT['found']} акта, {COUNT['numbers']} номера, пропуснати (друг вид дело) {COUNT['skipped']}, "
+    log(f"Край: {COUNT['found']} акта, {COUNT['numbers']} номера, без заявка (обща номерация) {COUNT.get('shared_skip', 0)}, "
+        f"пропуснати (друг вид дело) {COUNT['skipped']}, "
         f"{REQS} заявки за {mins:.0f} мин, в текущия цикъл {CYCLE}")
     commit(f"legalacts: {RUN_ID}" + (f" (паузи {PAUSED_MIN} мин)" if PAUSED_MIN else ""))
     if ST["task"] < len(PLAN) and not STOP:   # при отказ от сайта - не; резервата на час пробва пак
