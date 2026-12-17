@@ -1,6 +1,6 @@
 {
  "repo": "advokatplovdiv/court-archive-legalacts-w9",
- "updated": "2026-12-17 13:45 UTC",
+ "updated": "2026-12-17 14:15 UTC",
  "tasks": [
   {
    "court": "sgs",
@@ -8,9 +8,9 @@
    "phase": 1,
    "years": "2020-2015",
    "state": "върви",
-   "at": "2018 вид 01 № 9723",
-   "decisions": 4956,
-   "other": 3623
+   "at": "2018 вид 01 № 9907",
+   "decisions": 4966,
+   "other": 3634
   },
   {
    "court": "sgs",
@@ -19,8 +19,8 @@
    "years": "2014-2010",
    "state": "чака",
    "at": "",
-   "decisions": 4956,
-   "other": 3623
+   "decisions": 4966,
+   "other": 3634
   }
  ]
 }
