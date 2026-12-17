@@ -24,6 +24,8 @@ ECLI = ECLI:BG:<код на съда>:<година на акта>:<година
 ОС (DC) видове 01 и 09: година +2, +3, +4 (до LAST_ACT_YEAR). При зададен "max" (РС Пловдив): година +1 за номерата
 в първите 75% (там основното обхождане пробва само годината на делото). Вж. gap_offsets(), gap_pass().
 plan.json "last_act_year": задача може да сваля актове и след 2020 г. (съдилища без ЕПЕП и dela.bg; по подразбиране 2020).
+plan.json "only_decisions": true - сваля само актовете "Решение"; другите се отбелязват в .ids и не се свалят
+(районните съдилища, 17.12; наказателните НОХД/ЧНД/НЧХД не се свалят изобщо, АНД/ЧАНД - чрез only_case_kinds).
 plan.json "only_case_kinds": {"02": ["АНД", "ЧАНД"]} - за този вид сваля само тези дела (по "Вид на делото"),
 другите (НОХД, ЧНД...) се пропускат след първата заявка. "start": {"година": {"вид": номер}} - откъде да почне.
 """
@@ -342,6 +344,19 @@ class Store:
             COUNTS[court] = c
         log(f"{court}: вече свалени {len(self.done)} акта")
 
+    def mark(self, rec):
+        """Актът е видян, но не се сваля (only_decisions): само в .ids - да не се пита пак и да се брои номерът
+        за общата номерация и досвалянето; в .jsonl.gz не се записва."""
+        rec = dict(rec, text="")
+        year = rec["act_date"][-4:] if re.search(r"\d{4}$", rec.get("act_date", "")) else "unknown"
+        if year not in self.files:
+            d = self.dir / year
+            d.mkdir(parents=True, exist_ok=True)
+            base = d / RUN_ID
+            self.files[year] = (gzip.open(f"{base}.jsonl.gz", "at", encoding="utf-8"), open(f"{base}.ids", "a"))
+        self.files[year][1].write(rec["guid"] + "\n")
+        self.done.add(rec["guid"])
+
     def add(self, rec):
         year = rec["act_date"][-4:] if re.search(r"\d{4}$", rec.get("act_date", "")) else "unknown"
         if year not in self.files:
@@ -460,6 +475,10 @@ def fetch_one(task, store, e):
     d = meta.get("act_date", "")
     if d[-4:].isdigit() and int(d[-4:]) > LAST_ACT_YEAR:
         return "ok"                       # от 2021 г. насам - има го в ЕПЕП
+    if task.get("only_decisions") and meta.get("act_kind") != "Решение":
+        store.mark(dict(meta, guid=e))    # само решенията (Колио 17.12: районните без определения, разпореждания и др.)
+        COUNT["skipped"] += 1
+        return "ok"
     st, c = get(f"{BASE}/GetActContent/{e}")
     if st == "fail":
         return "fail"
