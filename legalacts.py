@@ -26,6 +26,8 @@ ECLI = ECLI:BG:<код на съда>:<година на акта>:<година
 plan.json "last_act_year": задача може да сваля актове и след 2020 г. (съдилища без ЕПЕП и dela.bg; по подразбиране 2020).
 plan.json "only_decisions": true - сваля само актовете "Решение"; другите се отбелязват в .ids и не се свалят
 (районните съдилища, 17.12; наказателните НОХД/ЧНД/НЧХД не се свалят изобщо, АНД/ЧАНД - чрез only_case_kinds).
+plan.json "act_kinds": ["Решение", "Определение"] - сваля само тези видове актове (вместо only_decisions;
+РС Пловдив, Варна, Бургас и София - решения и определения, 17.12).
 plan.json "only_case_kinds": {"02": ["АНД", "ЧАНД"]} - за този вид сваля само тези дела (по "Вид на делото"),
 другите (НОХД, ЧНД...) се пропускат след първата заявка. "start": {"година": {"вид": номер}} - откъде да почне.
 """
@@ -475,7 +477,8 @@ def fetch_one(task, store, e):
     d = meta.get("act_date", "")
     if d[-4:].isdigit() and int(d[-4:]) > LAST_ACT_YEAR:
         return "ok"                       # от 2021 г. насам - има го в ЕПЕП
-    if task.get("only_decisions") and meta.get("act_kind") != "Решение":
+    allowed = task.get("act_kinds") or (["Решение"] if task.get("only_decisions") else None)
+    if allowed and meta.get("act_kind") not in allowed:
         store.mark(dict(meta, guid=e))    # само решенията (Колио 17.12: районните без определения, разпореждания и др.)
         COUNT["skipped"] += 1
         return "ok"
