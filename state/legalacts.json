@@ -6,8 +6,8 @@
  "misses": 0,
  "done_tasks": [],
  "disc": 0,
- "cycle_reqs": 1400,
- "pause_until": 1797595823.1389534,
+ "cycle_reqs": 380,
+ "pause_until": 0,
  "blocked_runs": 0,
  "gapq": [
   [
@@ -29,9 +29,9 @@
     "acts": 0
    },
    "2018": {
-    "probed": 2371,
-    "found_cases": 100,
-    "acts": 100
+    "probed": 2738,
+    "found_cases": 111,
+    "acts": 111
    }
   }
  },
@@ -49829,5 +49829,5 @@
    2757
   ]
  ],
- "gi": 2371
+ "gi": 2738
 }
