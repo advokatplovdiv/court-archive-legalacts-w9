@@ -1,6 +1,6 @@
 {
  "repo": "advokatplovdiv/court-archive-legalacts-w9",
- "updated": "2026-12-25 21:04 UTC",
+ "updated": "2026-12-25 21:35 UTC",
  "tasks": [
   {
    "court": "sgs",
@@ -9,8 +9,58 @@
    "years": "2020-2015",
    "state": "върви",
    "at": "2015 вид 05 № 1",
-   "decisions": 16590,
+   "decisions": 16603,
    "other": 9234
+  },
+  {
+   "court": "rs_plovdiv",
+   "label": "РС Пловдив",
+   "phase": 1,
+   "years": "2013-2013",
+   "state": "чака",
+   "at": "",
+   "decisions": 0,
+   "other": 0
+  },
+  {
+   "court": "rs_haskovo",
+   "label": "РС Хасково",
+   "phase": 1,
+   "years": "2020-2015",
+   "state": "чака",
+   "at": "",
+   "decisions": 0,
+   "other": 0
+  },
+  {
+   "court": "rs_gabrovo",
+   "label": "РС Габрово",
+   "phase": 1,
+   "years": "2020-2015",
+   "state": "чака",
+   "at": "",
+   "decisions": 0,
+   "other": 0
+  },
+  {
+   "court": "rs_botevgrad",
+   "label": "РС Ботевград",
+   "phase": 1,
+   "years": "2020-2015",
+   "state": "чака",
+   "at": "",
+   "decisions": 0,
+   "other": 0
+  },
+  {
+   "court": "rs_razlog",
+   "label": "РС Разлог",
+   "phase": 1,
+   "years": "2020-2015",
+   "state": "чака",
+   "at": "",
+   "decisions": 0,
+   "other": 0
   }
  ]
 }
