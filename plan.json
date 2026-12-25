@@ -20,5 +20,132 @@
   "miss": {
    "05": 50
   }
+ },
+ {
+  "court": "rs_plovdiv",
+  "code": "RC533",
+  "kinds": [
+   "01",
+   "02"
+  ],
+  "case_years": [
+   2013
+  ],
+  "only_case_kinds": {
+   "02": [
+    "АНД",
+    "ЧАНД"
+   ]
+  },
+  "label": "РС Пловдив",
+  "phase": 1,
+  "act_kinds": [
+   "Решение",
+   "Определение"
+  ]
+ },
+ {
+  "court": "rs_haskovo",
+  "label": "РС Хасково",
+  "code": "RC564",
+  "phase": 1,
+  "kinds": [
+   "01",
+   "02"
+  ],
+  "case_years": [
+   2020,
+   2019,
+   2018,
+   2017,
+   2016,
+   2015
+  ],
+  "size_2021": 5176,
+  "only_case_kinds": {
+   "02": [
+    "АНД",
+    "ЧАНД"
+   ]
+  },
+  "only_decisions": true
+ },
+ {
+  "court": "rs_gabrovo",
+  "label": "РС Габрово",
+  "code": "RC421",
+  "phase": 1,
+  "kinds": [
+   "01",
+   "02"
+  ],
+  "case_years": [
+   2020,
+   2019,
+   2018,
+   2017,
+   2016,
+   2015
+  ],
+  "size_2021": 3771,
+  "only_case_kinds": {
+   "02": [
+    "АНД",
+    "ЧАНД"
+   ]
+  },
+  "only_decisions": true
+ },
+ {
+  "court": "rs_botevgrad",
+  "label": "РС Ботевград",
+  "code": "RC181",
+  "phase": 1,
+  "kinds": [
+   "01",
+   "02"
+  ],
+  "case_years": [
+   2020,
+   2019,
+   2018,
+   2017,
+   2016,
+   2015
+  ],
+  "size_2021": 3383,
+  "only_case_kinds": {
+   "02": [
+    "АНД",
+    "ЧАНД"
+   ]
+  },
+  "only_decisions": true
+ },
+ {
+  "court": "rs_razlog",
+  "label": "РС Разлог",
+  "code": "RC124",
+  "phase": 1,
+  "kinds": [
+   "01",
+   "02"
+  ],
+  "case_years": [
+   2020,
+   2019,
+   2018,
+   2017,
+   2016,
+   2015
+  ],
+  "size_2021": 2952,
+  "only_case_kinds": {
+   "02": [
+    "АНД",
+    "ЧАНД"
+   ]
+  },
+  "only_decisions": true
  }
 ]
