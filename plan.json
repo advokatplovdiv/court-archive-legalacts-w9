@@ -22,29 +22,6 @@
   }
  },
  {
-  "court": "rs_plovdiv",
-  "code": "RC533",
-  "kinds": [
-   "01",
-   "02"
-  ],
-  "case_years": [
-   2013
-  ],
-  "only_case_kinds": {
-   "02": [
-    "АНД",
-    "ЧАНД"
-   ]
-  },
-  "label": "РС Пловдив",
-  "phase": 1,
-  "act_kinds": [
-   "Решение",
-   "Определение"
-  ]
- },
- {
   "court": "rs_haskovo",
   "label": "РС Хасково",
   "code": "RC564",
