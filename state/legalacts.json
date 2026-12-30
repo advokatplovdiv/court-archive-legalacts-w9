@@ -6,8 +6,8 @@
  "misses": 0,
  "done_tasks": [],
  "disc": 0,
- "cycle_reqs": 1231,
- "pause_until": 0,
+ "cycle_reqs": 1400,
+ "pause_until": 1798662899.405059,
  "blocked_runs": 0,
  "gapq": [
   [
@@ -44,9 +44,9 @@
     "acts": 1295
    },
    "2015": {
-    "probed": 13297,
-    "found_cases": 1724,
-    "acts": 1742
+    "probed": 13354,
+    "found_cases": 1729,
+    "acts": 1747
    }
   }
  },
@@ -80320,5 +80320,5 @@
    8370
   ]
  ],
- "gi": 13297
+ "gi": 13354
 }
