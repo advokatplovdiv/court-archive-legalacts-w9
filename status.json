@@ -1,13 +1,13 @@
 {
  "repo": "advokatplovdiv/court-archive-legalacts-w9",
- "updated": "2026-12-31 19:25 UTC",
+ "updated": "2026-12-31 19:53 UTC",
  "tasks": [
   {
    "court": "sgs",
    "label": "СГС",
    "phase": 1,
    "years": "2020-2015",
-   "state": "върви",
+   "state": "готово",
    "at": "",
    "decisions": 22115,
    "other": 11392
@@ -17,9 +17,9 @@
    "label": "РС Хасково",
    "phase": 1,
    "years": "2020-2015",
-   "state": "чака",
-   "at": "",
-   "decisions": 0,
+   "state": "върви",
+   "at": "2020 вид 01 № 403",
+   "decisions": 70,
    "other": 0
   },
   {
