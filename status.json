@@ -1,6 +1,6 @@
 {
  "repo": "advokatplovdiv/court-archive-legalacts-w9",
- "updated": "2026-12-31 04:23 UTC",
+ "updated": "2026-12-31 04:42 UTC",
  "tasks": [
   {
    "court": "sgs",
@@ -9,8 +9,8 @@
    "years": "2020-2015",
    "state": "върви",
    "at": "",
-   "decisions": 21809,
-   "other": 11273
+   "decisions": 21818,
+   "other": 11278
   },
   {
    "court": "rs_haskovo",
