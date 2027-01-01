@@ -1,15 +1,15 @@
 {
  "task": 1,
  "year_i": 2,
- "kind_i": 0,
- "n": 2917,
+ "kind_i": 1,
+ "n": 1,
  "misses": 0,
  "done_tasks": [
   "sgs"
  ],
- "disc": 1,
- "cycle_reqs": 1400,
- "pause_until": 1798831932.9633076,
+ "disc": 0,
+ "cycle_reqs": 621,
+ "pause_until": 0,
  "blocked_runs": 0,
  "gapq": [],
  "gapv": 1,
