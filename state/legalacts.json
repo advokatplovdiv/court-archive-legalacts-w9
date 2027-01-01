@@ -2,14 +2,14 @@
  "task": 1,
  "year_i": 2,
  "kind_i": 1,
- "n": 1677,
- "misses": 1,
+ "n": 1850,
+ "misses": 81,
  "done_tasks": [
   "sgs"
  ],
  "disc": 1,
- "cycle_reqs": 1029,
- "pause_until": 0,
+ "cycle_reqs": 1400,
+ "pause_until": 1798846880.2610075,
  "blocked_runs": 0,
  "gapq": [],
  "gapv": 1,
