@@ -2,13 +2,13 @@
  "task": 1,
  "year_i": 2,
  "kind_i": 0,
- "n": 1816,
- "misses": 1,
+ "n": 2052,
+ "misses": 18,
  "done_tasks": [
   "sgs"
  ],
  "disc": 1,
- "cycle_reqs": 396,
+ "cycle_reqs": 938,
  "pause_until": 0,
  "blocked_runs": 0,
  "gapq": [],
