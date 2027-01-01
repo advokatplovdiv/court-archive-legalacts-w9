@@ -11,12 +11,7 @@
  "cycle_reqs": 86,
  "pause_until": 0,
  "blocked_runs": 0,
- "gapq": [
-  [
-   1,
-   2020
-  ]
- ],
+ "gapq": [],
  "gapv": 1,
  "gapstats": {
   "sgs": {
@@ -49,6 +44,13 @@
     "probed": 20067,
     "found_cases": 2237,
     "acts": 2267
+   }
+  },
+  "rs_haskovo": {
+   "2020": {
+    "probed": 0,
+    "found_cases": 0,
+    "acts": 0
    }
   }
  }
