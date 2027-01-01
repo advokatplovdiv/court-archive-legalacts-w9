@@ -2,15 +2,15 @@
  "task": 1,
  "year_i": 2,
  "kind_i": 0,
- "n": 2293,
- "misses": 11,
+ "n": 2525,
+ "misses": 8,
  "done_tasks": [
   "sgs"
  ],
  "disc": 1,
- "cycle_reqs": 0,
+ "cycle_reqs": 518,
  "pause_until": 0,
- "blocked_runs": 1,
+ "blocked_runs": 0,
  "gapq": [],
  "gapv": 1,
  "gapstats": {
