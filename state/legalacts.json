@@ -1,17 +1,22 @@
 {
  "task": 1,
- "year_i": 3,
- "kind_i": 1,
- "n": 1497,
+ "year_i": 4,
+ "kind_i": 0,
+ "n": 1,
  "misses": 0,
  "done_tasks": [
   "sgs"
  ],
- "disc": 1,
- "cycle_reqs": 510,
+ "disc": 0,
+ "cycle_reqs": 1001,
  "pause_until": 0,
  "blocked_runs": 0,
- "gapq": [],
+ "gapq": [
+  [
+   1,
+   2017
+  ]
+ ],
  "gapv": 1,
  "gapstats": {
   "sgs": {
